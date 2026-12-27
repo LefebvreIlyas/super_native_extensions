@@ -98,17 +98,22 @@ class _DropSession extends DropSession {
   }
 
   Future<raw.DropOperation> update({
+    required int viewId,
     required ui.Offset position,
     required Set<raw.DropOperation> allowedOperations,
   }) async {
+    if (_viewId != viewId) {
+      if (_inside) {
+        leave();
+      }
+      _viewId = viewId;
+    }
     _allowedOperations.clear();
     _allowedOperations.addAll(allowedOperations);
     _inside = true;
 
     final hitTest = HitTestResult();
-    // TODO(knopp): Resolve when we can provide viewId from native side
-    // ignore: deprecated_member_use
-    GestureBinding.instance.hitTest(hitTest, position);
+    GestureBinding.instance.hitTestInView(hitTest, position, viewId);
 
     final monitorsInHitTest = <RenderDropMonitor>{};
     RenderDropRegion? dropRegion;
@@ -143,7 +148,9 @@ class _DropSession extends DropSession {
     }
 
     for (final monitor in RenderDropMonitor.activeMonitors) {
-      if (!monitor.attached || !monitor.hasGeometry) {
+      if (monitor.viewId != viewId ||
+          !monitor.attached ||
+          !monitor.hasGeometry) {
         continue;
       }
       final inside = monitorsInHitTest.contains(monitor);
@@ -180,7 +187,9 @@ class _DropSession extends DropSession {
     _inside = false;
     _allowedOperations.clear();
     for (final monitor in RenderDropMonitor.activeMonitors) {
-      monitor.onDropLeave?.call(DropEvent(session: this));
+      if (monitor.viewId == _viewId) {
+        monitor.onDropLeave?.call(DropEvent(session: this));
+      }
     }
   }
 
@@ -232,6 +241,8 @@ class _DropSession extends DropSession {
     properties.defaultDiagnosticsTreeStyle = DiagnosticsTreeStyle.sparse;
   }
 
+  /// View that the drag entered last.
+  int? _viewId;
   RenderDropRegion? _currentDropRegion;
   final _allRegions = <RenderDropRegion>{};
 
@@ -282,6 +293,7 @@ class _DropContextDelegate extends raw.DropContextDelegate {
       isDrop: false,
     );
     return session.update(
+      viewId: event.viewId,
       position: event.locationInView,
       allowedOperations: Set.from(event.allowedOperations),
     );
@@ -310,7 +322,10 @@ class _DropContextDelegate extends raw.DropContextDelegate {
 class DropFormatRegistry {
   DropFormatRegistry._();
 
-  DropFormatRegistration registerFormats(List<DataFormat> dataFormats) {
+  DropFormatRegistration registerFormats(
+    List<DataFormat> dataFormats, {
+    required int viewId,
+  }) {
     final platformFormats = <PlatformFormat>[];
     for (final dataFormat in dataFormats) {
       for (final format in dataFormat.decodingFormats) {
@@ -319,34 +334,38 @@ class DropFormatRegistry {
         }
       }
     }
-    return registerPlatformDropFormats(platformFormats);
+    return registerPlatformDropFormats(platformFormats, viewId: viewId);
   }
 
   DropFormatRegistration registerPlatformDropFormats(
-      List<PlatformFormat> formats) {
-    final registration = DropFormatRegistration._(this);
+    List<PlatformFormat> formats, {
+    required int viewId,
+  }) {
+    final registration = DropFormatRegistration._(this, viewId);
     _registeredFormats[registration] = formats;
-    _updateIfNeeded();
+    _updateIfNeeded(viewId);
     return registration;
   }
 
   void _unregister(DropFormatRegistration registration) {
     _registeredFormats.remove(registration);
-    _updateIfNeeded();
+    _updateIfNeeded(registration._viewId);
   }
 
-  void _updateIfNeeded() async {
+  void _updateIfNeeded(int viewId) async {
     final context = await raw.DropContext.instance();
     context.delegate ??= _DropContextDelegate();
     final formats = <PlatformFormat>{};
-    for (final registration in _registeredFormats.values) {
-      formats.addAll(registration);
+    for (final entry in _registeredFormats.entries) {
+      if (entry.key._viewId == viewId) {
+        formats.addAll(entry.value);
+      }
     }
     final eq = const SetEquality().equals;
-    if (_lastRegisteredFormats == null ||
-        !eq(formats, _lastRegisteredFormats!)) {
-      context.registerDropFormats(List.from(formats));
-      _lastRegisteredFormats = formats;
+    final lastFormats = _lastRegisteredFormats[viewId];
+    if (lastFormats == null || !eq(formats, lastFormats)) {
+      context.registerDropFormats(List.from(formats), viewId: viewId);
+      _lastRegisteredFormats[viewId] = formats;
     }
     // needed on some platforms (i.e. macOS)
     await raw.DragContext.instance();
@@ -355,17 +374,18 @@ class DropFormatRegistry {
   static DropFormatRegistry instance = DropFormatRegistry._();
 
   final _registeredFormats = <DropFormatRegistration, List<PlatformFormat>>{};
-  Set<PlatformFormat>? _lastRegisteredFormats;
+  final _lastRegisteredFormats = <int, Set<PlatformFormat>>{};
 }
 
 class DropFormatRegistration {
-  DropFormatRegistration._(this._registry);
+  DropFormatRegistration._(this._registry, this._viewId);
 
   void dispose() {
     _registry._unregister(this);
   }
 
   final DropFormatRegistry _registry;
+  final int _viewId;
 }
 
 mixin RenderDropRegion on RenderObject {
@@ -378,12 +398,16 @@ mixin RenderDropRegion on RenderObject {
 
   DropFormatRegistration? _formatRegistration;
 
-  void updateFormats(List<DataFormat> formats) {
+  void updateFormats(List<DataFormat> formats, {required int viewId}) {
     _formatRegistration?.dispose();
-    _formatRegistration = DropFormatRegistry.instance.registerFormats(formats);
+    _formatRegistration = DropFormatRegistry.instance.registerFormats(
+      formats,
+      viewId: viewId,
+    );
   }
 
   void _init({
+    required int viewId,
     required List<DataFormat> formats,
     required FutureOr<raw.DropOperation> Function(DropOverEvent) onDropOver,
     required void Function(DropEvent)? onDropEnter,
@@ -392,7 +416,7 @@ mixin RenderDropRegion on RenderObject {
     required void Function(DropEvent)? onDropEnded,
     required OnGetDropItemPreview? onGetDropItemPreview,
   }) {
-    updateFormats(formats);
+    updateFormats(formats, viewId: viewId);
     this.onDropOver = onDropOver;
     this.onDropEnter = onDropEnter;
     this.onDropLeave = onDropLeave;
@@ -412,6 +436,7 @@ class RenderDropRegionBox extends RenderProxyBoxWithHitTestBehavior
     with RenderDropRegion {
   RenderDropRegionBox({
     required super.behavior,
+    required int viewId,
     required List<DataFormat> formats,
     required FutureOr<raw.DropOperation> Function(DropOverEvent) onDropOver,
     required void Function(DropEvent)? onDropEnter,
@@ -422,6 +447,7 @@ class RenderDropRegionBox extends RenderProxyBoxWithHitTestBehavior
     required double devicePixelRatio,
   }) {
     _init(
+      viewId: viewId,
       formats: formats,
       onDropOver: onDropOver,
       onDropEnter: onDropEnter,
@@ -435,6 +461,7 @@ class RenderDropRegionBox extends RenderProxyBoxWithHitTestBehavior
 
 class RenderDropRegionSliver extends RenderProxySliver with RenderDropRegion {
   RenderDropRegionSliver({
+    required int viewId,
     required List<DataFormat> formats,
     required FutureOr<raw.DropOperation> Function(DropOverEvent) onDropOver,
     required void Function(DropEvent)? onDropEnter,
@@ -445,6 +472,7 @@ class RenderDropRegionSliver extends RenderProxySliver with RenderDropRegion {
     required double devicePixelRatio,
   }) {
     _init(
+      viewId: viewId,
       formats: formats,
       onDropOver: onDropOver,
       onDropEnter: onDropEnter,
@@ -463,11 +491,19 @@ mixin RenderDropMonitor on RenderObject {
 
   static final activeMonitors = <RenderDropMonitor>{};
 
+  /// View that this monitor is part of.
+  int get viewId => _viewId;
+  late int _viewId;
+
   DropFormatRegistration? _formatRegistration;
 
-  void updateFormats(List<DataFormat> formats) {
+  void updateFormats(List<DataFormat> formats, {required int viewId}) {
+    _viewId = viewId;
     _formatRegistration?.dispose();
-    _formatRegistration = DropFormatRegistry.instance.registerFormats(formats);
+    _formatRegistration = DropFormatRegistry.instance.registerFormats(
+      formats,
+      viewId: viewId,
+    );
   }
 
   @override
@@ -478,12 +514,13 @@ mixin RenderDropMonitor on RenderObject {
   }
 
   void _init({
+    required int viewId,
     required List<DataFormat> formats,
     required void Function(MonitorDropOverEvent)? onDropOver,
     required void Function(DropEvent)? onDropLeave,
     required void Function(DropEvent)? onDropEnded,
   }) {
-    updateFormats(formats);
+    updateFormats(formats, viewId: viewId);
     this.onDropOver = onDropOver;
     this.onDropLeave = onDropLeave;
     this.onDropEnded = onDropEnded;
@@ -497,12 +534,14 @@ class RenderDropMonitorBox extends RenderProxyBoxWithHitTestBehavior
     with RenderDropMonitor {
   RenderDropMonitorBox({
     required super.behavior,
+    required int viewId,
     required List<DataFormat> formats,
     required void Function(MonitorDropOverEvent)? onDropOver,
     required void Function(DropEvent)? onDropLeave,
     required void Function(DropEvent)? onDropEnded,
   }) {
     _init(
+      viewId: viewId,
       formats: formats,
       onDropOver: onDropOver,
       onDropLeave: onDropLeave,
@@ -516,12 +555,14 @@ class RenderDropMonitorBox extends RenderProxyBoxWithHitTestBehavior
 
 class RenderDropMonitorSliver extends RenderProxySliver with RenderDropMonitor {
   RenderDropMonitorSliver({
+    required int viewId,
     required List<DataFormat> formats,
     required void Function(MonitorDropOverEvent)? onDropOver,
     required void Function(DropEvent)? onDropLeave,
     required void Function(DropEvent)? onDropEnded,
   }) {
     _init(
+      viewId: viewId,
       formats: formats,
       onDropOver: onDropOver,
       onDropLeave: onDropLeave,

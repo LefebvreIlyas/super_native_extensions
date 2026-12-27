@@ -27,6 +27,10 @@ use crate::{
 // Each isolate has its own DropContext.
 pub type PlatformDropContextId = IsolateId;
 
+// The view that the engine creates by default. Applications with multiple
+// windows may not have any.
+pub const IMPLICIT_VIEW_ID: i64 = 0;
+
 pub struct DropManager {
     weak_self: Late<Weak<Self>>,
     invoker: Late<AsyncMethodInvoker>,
@@ -52,6 +56,7 @@ struct DropContextInitRequest {
 #[derive(TryFromValue)]
 #[irondash(rename_all = "camelCase")]
 struct RegisterDropFormatsRequest {
+    view_id: i64,
     formats: Vec<String>,
 }
 
@@ -91,6 +96,7 @@ pub struct DropItem {
 #[irondash(rename_all = "camelCase")]
 pub struct DropEvent {
     pub session_id: DropSessionId,
+    pub view_id: i64,
     pub location_in_view: Point,
     pub allowed_operations: Vec<DropOperation>,
     pub accepted_operation: Option<DropOperation>,
@@ -184,7 +190,7 @@ impl DropManager {
             .get(&isolate)
             .cloned()
             .ok_or(NativeExtensionsError::PlatformContextNotFound)?;
-        context.register_drop_formats(&request.formats)
+        context.register_drop_formats(request.view_id, &request.formats)
     }
 
     fn new_context(

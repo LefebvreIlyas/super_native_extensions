@@ -19,7 +19,7 @@ use crate::{
     api_model::{DropOperation, Point},
     drop_manager::{
         BaseDropEvent, DropEvent, DropItem, DropSessionId, PlatformDropContextDelegate,
-        PlatformDropContextId,
+        PlatformDropContextId, IMPLICIT_VIEW_ID,
     },
     error::{NativeExtensionsError, NativeExtensionsResult},
     log::OkLog,
@@ -88,7 +88,11 @@ impl PlatformDropContext {
         self._assign_weak_self(weak_self).ok_log();
     }
 
-    pub fn register_drop_formats(&self, _formats: &[String]) -> NativeExtensionsResult<()> {
+    pub fn register_drop_formats(
+        &self,
+        _view_id: i64,
+        _formats: &[String],
+    ) -> NativeExtensionsResult<()> {
         Ok(())
     }
 
@@ -182,6 +186,7 @@ impl PlatformDropContext {
         let density = Self::get_display_density(env)?;
         Ok(DropEvent {
             session_id,
+            view_id: IMPLICIT_VIEW_ID,
             location_in_view: Point {
                 x: event.get_x(env)? as f64 / density,
                 y: event.get_y(env)? as f64 / density,

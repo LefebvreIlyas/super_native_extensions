@@ -70,12 +70,17 @@ class DropItem {
 class DropEvent extends BaseDropEvent {
   DropEvent({
     required super.sessionId,
+    this.viewId = 0,
     required this.locationInView,
     required this.allowedOperations,
     required this.items,
     this.acceptedOperation,
   });
 
+  /// Identifier of the Flutter view that the drag is over.
+  ///
+  /// Always the implicit view (`0`), except on macOS.
+  final int viewId;
   final ui.Offset locationInView;
   final List<DropOperation> allowedOperations;
   final List<DropItem> items;
@@ -84,6 +89,7 @@ class DropEvent extends BaseDropEvent {
   @override
   String toString() => {
     'sessionId': sessionId,
+    'viewId': viewId,
     'locationInView': locationInView.serialize(),
     'items': items.map((e) => e.toString()),
     'allowedOperation': allowedOperations
@@ -176,7 +182,11 @@ abstract class DropContext {
   @protected
   Future<void> initialize();
 
-  Future<void> registerDropFormats(List<String> formats);
+  /// Registers formats accepted by the Flutter view with given identifier,
+  /// replacing the ones previously registered for that view.
+  ///
+  /// Platforms other than macOS only support the implicit view (`0`).
+  Future<void> registerDropFormats(List<String> formats, {int viewId = 0});
 
   DropContextDelegate? delegate;
 

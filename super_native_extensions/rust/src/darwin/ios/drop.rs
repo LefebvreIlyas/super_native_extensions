@@ -26,7 +26,7 @@ use crate::{
     api_model::{DropOperation, Size},
     drop_manager::{
         BaseDropEvent, DropEvent, DropItem, DropItemId, DropSessionId, ItemPreview,
-        ItemPreviewRequest, PlatformDropContextDelegate, PlatformDropContextId,
+        ItemPreviewRequest, PlatformDropContextDelegate, PlatformDropContextId, IMPLICIT_VIEW_ID,
     },
     error::{NativeExtensionsError, NativeExtensionsResult},
     log::OkLog,
@@ -156,6 +156,7 @@ impl Session {
 
         Ok(DropEvent {
             session_id: self.session_id(),
+            view_id: IMPLICIT_VIEW_ID,
             location_in_view: location.into(),
             allowed_operations,
             items,
@@ -390,7 +391,11 @@ impl PlatformDropContext {
         })
     }
 
-    pub fn register_drop_formats(&self, _formats: &[String]) -> NativeExtensionsResult<()> {
+    pub fn register_drop_formats(
+        &self,
+        _view_id: i64,
+        _formats: &[String],
+    ) -> NativeExtensionsResult<()> {
         Ok(())
     }
 

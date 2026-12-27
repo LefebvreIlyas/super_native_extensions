@@ -338,7 +338,7 @@ impl PlatformMenuContext {
         if let Some(delegate) = self.delegate.upgrade() {
             let drag_contexts = delegate.get_platform_drag_contexts();
             for context in drag_contexts {
-                if *context.view == *self.view {
+                if context.view.as_ref() == Some(&self.view) {
                     unsafe {
                         return context.synthesize_mouse_up_event();
                     }

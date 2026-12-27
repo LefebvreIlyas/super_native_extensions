@@ -30,7 +30,7 @@ use irondash_message_channel::Value;
 use irondash_run_loop::{platform::PollSession, RunLoop};
 use objc2_app_kit::{
     NSApplication, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSEvent,
-    NSEventPhase, NSEventType, NSView,
+    NSEventPhase, NSEventType, NSView, NSWindow,
 };
 use objc2_foundation::{MainThreadMarker, NSArray, NSPoint, NSProcessInfo, NSRect};
 
@@ -61,8 +61,11 @@ struct DragSession {
 
 pub struct PlatformDragContext {
     id: PlatformDragContextId,
+    engine_handle: i64,
     delegate: Weak<dyn PlatformDragContextDelegate>,
-    pub view: Id<NSView>,
+    // The implicit view. Application with multiple views might not have one, in
+    // which case it can not start a drag.
+    pub view: Option<Id<NSView>>,
     last_mouse_down_event: RefCell<Option<Id<NSEvent>>>,
     last_mouse_up_event: RefCell<Option<Id<NSEvent>>>,
     last_scroll_event: RefCell<Option<Id<NSEvent>>>,
@@ -83,11 +86,12 @@ impl PlatformDragContext {
         delegate: Weak<dyn PlatformDragContextDelegate>,
     ) -> NativeExtensionsResult<Self> {
         ONCE.call_once(prepare_flutter);
-        let view = EngineContext::get()?.get_flutter_view(engine_handle)?;
+        let view = EngineContext::get()?.get_flutter_view(engine_handle).ok();
         Ok(Self {
             id,
+            engine_handle,
             delegate,
-            view: unsafe { Id::cast(view) },
+            view: view.map(|view| unsafe { Id::cast(view) }),
             last_mouse_down_event: RefCell::new(None),
             last_mouse_up_event: RefCell::new(None),
             last_scroll_event: RefCell::new(None),
@@ -97,9 +101,15 @@ impl PlatformDragContext {
     }
 
     pub fn assign_weak_self(&self, weak_self: Weak<Self>) {
-        VIEW_TO_CONTEXT.with(|v| {
-            v.borrow_mut().insert(self.view.clone(), weak_self);
-        });
+        if let Some(view) = &self.view {
+            VIEW_TO_CONTEXT.with(|v| {
+                v.borrow_mut().insert(view.clone(), weak_self);
+            });
+        }
+    }
+
+    fn window(&self) -> Option<Id<NSWindow>> {
+        self.view.as_ref().and_then(|view| view.window())
     }
 
     unsafe fn finish_scroll_events(&self) {
@@ -123,7 +133,7 @@ impl PlatformDragContext {
                 let synthesized = NSEvent::withCGEvent(event);
                 CFRelease(event as *mut _);
 
-                let window = self.view.window();
+                let window = self.window();
                 if let Some(window) = window {
                     window.sendEvent(&synthesized);
                 }
@@ -149,7 +159,7 @@ impl PlatformDragContext {
             let synthesized = NSEvent::withCGEvent(event);
             CFRelease(event as *mut _);
 
-            let window = self.view.window();
+            let window = self.window();
             if let Some(window) = window {
                 window.sendEvent(&synthesized);
             }
@@ -169,6 +179,9 @@ impl PlatformDragContext {
         mut providers: HashMap<DataProviderId, DataProviderEntry>,
         session_id: DragSessionId,
     ) -> NativeExtensionsResult<()> {
+        let view = EngineContext::get()?.get_flutter_view(self.engine_handle)?;
+        let view: Id<NSView> = unsafe { Id::cast(view) };
+
         unsafe { self.synthesize_mouse_up_event() };
 
         let mut dragging_items = Vec::<Id<NSDraggingItem>>::new();
@@ -190,7 +203,7 @@ impl PlatformDragContext {
 
             let image = &item.image;
             let mut rect: NSRect = image.rect.clone().into();
-            flip_rect(&self.view, &mut rect);
+            flip_rect(&view, &mut rect);
             let snapshot = ns_image_from_image_data(vec![image.image_data.clone()]);
 
             unsafe { dragging_item.setDraggingFrame_contents(rect, Some(&snapshot)) };
@@ -209,10 +222,10 @@ impl PlatformDragContext {
 
         let dragging_items = NSArray::from_vec(dragging_items);
         let session = unsafe {
-            self.view.beginDraggingSessionWithItems_event_source(
+            view.beginDraggingSessionWithItems_event_source(
                 &dragging_items,
                 &event,
-                &Id::cast(self.view.clone()),
+                &Id::cast(view.clone()),
             )
         };
 
@@ -299,7 +312,7 @@ impl PlatformDragContext {
                 let synthesized = NSEvent::withCGEvent(event);
                 CFRelease(event as *mut _);
 
-                let window = self.view.window();
+                let window = self.window();
                 if let Some(window) = window {
                     window.sendEvent(&synthesized);
                 }
@@ -319,7 +332,7 @@ impl PlatformDragContext {
                 }
             }
             let location = NSEvent::mouseLocation();
-            let window = self.view.window();
+            let window = self.window();
             let Some(window) = window else { return };
             let window_frame = window.frame();
             let content_rect = window.contentRectForFrameRect(window_frame);
@@ -401,10 +414,10 @@ impl PlatformDragContext {
         }
     }
 
-    pub fn should_delay_window_ordering(&self, event: &NSEvent) -> bool {
+    pub fn should_delay_window_ordering(&self, view: &NSView, event: &NSEvent) -> bool {
         if unsafe { event.r#type() } == NSEventType::LeftMouseDown {
             let location: NSPoint = unsafe { event.locationInWindow() };
-            let location: NSPoint = self.view.convertPoint_fromView(location, None);
+            let location: NSPoint = view.convertPoint_fromView(location, None);
             if let Some(delegate) = self.delegate.upgrade() {
                 let is_draggable_promise = delegate.is_location_draggable(self.id, location.into());
                 let mut poll_session = PollSession::new();
@@ -475,11 +488,13 @@ impl PlatformDragContext {
 
 impl Drop for PlatformDragContext {
     fn drop(&mut self) {
-        VIEW_TO_CONTEXT
-            .try_with(|v| {
-                v.borrow_mut().remove(&*self.view);
-            })
-            .ok();
+        if let Some(view) = &self.view {
+            VIEW_TO_CONTEXT
+                .try_with(|v| {
+                    v.borrow_mut().remove(&**view);
+                })
+                .ok();
+        }
     }
 }
 
@@ -644,12 +659,13 @@ extern "C" fn should_delay_window_ordering(this: &NSView, _: Sel, event: &NSEven
     with_state(
         this,
         move |state| {
-            if state.should_delay_window_ordering(event) {
+            if state.should_delay_window_ordering(this, event) {
                 Bool::YES
             } else {
                 Bool::NO
             }
         },
-        || Bool::YES,
+        // Nothing can be dragged from other views.
+        || Bool::NO,
     )
 }

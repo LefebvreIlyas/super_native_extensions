@@ -188,6 +188,7 @@ class DropRegion extends SingleChildRenderObjectWidget {
       case RenderObjectType.box:
         return RenderDropRegionBox(
           behavior: hitTestBehavior,
+          viewId: View.of(context).viewId,
           formats: formats,
           onDropOver: onDropOver,
           onDropEnter: onDropEnter,
@@ -199,6 +200,7 @@ class DropRegion extends SingleChildRenderObjectWidget {
         );
       case RenderObjectType.sliver:
         return RenderDropRegionSliver(
+          viewId: View.of(context).viewId,
           formats: formats,
           onDropOver: onDropOver,
           onDropEnter: onDropEnter,
@@ -219,7 +221,7 @@ class DropRegion extends SingleChildRenderObjectWidget {
       (renderObject_ as RenderProxyBoxWithHitTestBehavior).behavior =
           hitTestBehavior;
     }
-    renderObject_.updateFormats(formats);
+    renderObject_.updateFormats(formats, viewId: View.of(context).viewId);
     renderObject_.onDropOver = onDropOver;
     renderObject_.onDropLeave = onDropLeave;
     renderObject_.onPerformDrop = onPerformDrop;
@@ -240,7 +242,8 @@ class MonitorDropOverEvent extends DropOverEvent {
   });
 }
 
-/// Widget that can monitor drag events over the entire Flutter view.
+/// Widget that can monitor drag events over the entire Flutter view that it is
+/// part of.
 ///
 /// Unlike [DropRegion] this widget can not accept drops, but it gets
 /// notification of all drop events, including those that are not happening
@@ -278,6 +281,7 @@ class DropMonitor extends SingleChildRenderObjectWidget {
       case RenderObjectType.box:
         return RenderDropMonitorBox(
           behavior: hitTestBehavior,
+          viewId: View.of(context).viewId,
           formats: formats,
           onDropOver: onDropOver,
           onDropLeave: onDropLeave,
@@ -285,6 +289,7 @@ class DropMonitor extends SingleChildRenderObjectWidget {
         );
       case RenderObjectType.sliver:
         return RenderDropMonitorSliver(
+          viewId: View.of(context).viewId,
           formats: formats,
           onDropOver: onDropOver,
           onDropLeave: onDropLeave,
@@ -301,7 +306,7 @@ class DropMonitor extends SingleChildRenderObjectWidget {
       (renderObject_ as RenderProxyBoxWithHitTestBehavior).behavior =
           hitTestBehavior;
     }
-    renderObject_.updateFormats(formats);
+    renderObject_.updateFormats(formats, viewId: View.of(context).viewId);
     renderObject_.onDropOver = onDropOver;
     renderObject_.onDropLeave = onDropLeave;
     renderObject_.onDropEnded = onDropEnded;

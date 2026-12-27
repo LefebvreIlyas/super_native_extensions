@@ -58,6 +58,7 @@ typedef ReaderProvider = DataReader? Function(int sessionId);
 class DropEventImpl extends DropEvent {
   DropEventImpl({
     required super.sessionId,
+    required super.viewId,
     required super.locationInView,
     required super.allowedOperations,
     required super.items,
@@ -93,6 +94,7 @@ class DropEventImpl extends DropEvent {
 
     return DropEventImpl(
       sessionId: sessionId,
+      viewId: map['viewId'] as int,
       locationInView: OffsetExt.deserialize(map['locationInView']),
       items: (map['items'] as Iterable)
           .mapIndexed(deserializeItem)
@@ -205,7 +207,10 @@ class DropContextImpl extends DropContext {
   }
 
   @override
-  Future<void> registerDropFormats(List<String> formats) {
-    return _channel.invokeMethod("registerDropFormats", {'formats': formats});
+  Future<void> registerDropFormats(List<String> formats, {int viewId = 0}) {
+    return _channel.invokeMethod("registerDropFormats", {
+      'viewId': viewId,
+      'formats': formats,
+    });
   }
 }

@@ -261,7 +261,10 @@ class DropContextImpl extends DropContext {
   }
 
   @override
-  Future<void> registerDropFormats(List<String> formats) async {}
+  Future<void> registerDropFormats(
+    List<String> formats, {
+    int viewId = 0,
+  }) async {}
 
   DropEvent _createLocalDropEvent({
     required DragConfiguration configuration,

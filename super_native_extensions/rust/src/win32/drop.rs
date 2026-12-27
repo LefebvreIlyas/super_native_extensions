@@ -36,7 +36,7 @@ use crate::{
     api_model::{DropOperation, Point},
     drop_manager::{
         BaseDropEvent, DropEvent, DropItem, DropSessionId, PlatformDropContextDelegate,
-        PlatformDropContextId,
+        PlatformDropContextId, IMPLICIT_VIEW_ID,
     },
     error::{NativeExtensionsError, NativeExtensionsResult},
     log::OkLog,
@@ -93,7 +93,11 @@ impl PlatformDropContext {
         })
     }
 
-    pub fn register_drop_formats(&self, _formats: &[String]) -> NativeExtensionsResult<()> {
+    pub fn register_drop_formats(
+        &self,
+        _view_id: i64,
+        _formats: &[String],
+    ) -> NativeExtensionsResult<()> {
         Ok(())
     }
 
@@ -250,6 +254,7 @@ impl PlatformDropContext {
 
         Ok(DropEvent {
             session_id: session.id,
+            view_id: IMPLICIT_VIEW_ID,
             location_in_view: Point {
                 x: pt.x as f64 / scaling,
                 y: pt.y as f64 / scaling,

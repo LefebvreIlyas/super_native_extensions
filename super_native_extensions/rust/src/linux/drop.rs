@@ -22,7 +22,7 @@ use crate::{
     api_model::{DropOperation, Point},
     drop_manager::{
         BaseDropEvent, DropEvent, DropItem, DropSessionId, PlatformDropContextDelegate,
-        PlatformDropContextId,
+        PlatformDropContextId, IMPLICIT_VIEW_ID,
     },
     error::{NativeExtensionsError, NativeExtensionsResult},
     log::OkLog,
@@ -164,6 +164,7 @@ impl PlatformDropContext {
         let number_of_items = local_data.len().max(reader_info.number_of_items);
         Some(DropEvent {
             session_id: session.id,
+            view_id: IMPLICIT_VIEW_ID,
             location_in_view: Point {
                 x: x as f64,
                 y: y as f64,
@@ -283,7 +284,15 @@ impl PlatformDropContext {
         Ok(())
     }
 
-    pub fn register_drop_formats(&self, formats: &[String]) -> NativeExtensionsResult<()> {
+    pub fn register_drop_formats(
+        &self,
+        view_id: i64,
+        formats: &[String],
+    ) -> NativeExtensionsResult<()> {
+        if view_id != IMPLICIT_VIEW_ID {
+            // Only the implicit view is supported, its formats must not be overridden.
+            return Ok(());
+        }
         let list = TargetList::new(&[]);
         for format in formats {
             if format == TYPE_TEXT {
